@@ -1,5 +1,5 @@
-import { readFile, stat } from 'node:fs/promises';
-import { mtimeSettled } from './fsutil.js';
+import { open, stat } from 'node:fs/promises';
+import { mtimeSettled, retryOpen } from './fsutil.js';
 import { DEFAULT_MAX_LINE_BYTES } from './lines.js';
 
 /**
@@ -20,7 +20,12 @@ async function readText(file: string, maxBytes: number): Promise<string | JsonDo
   try {
     const s = await stat(file);
     if (s.size > maxBytes) return { reason: 'line_too_long', detail: `${s.size} bytes` };
-    return await readFile(file, 'utf8');
+    const handle = await retryOpen(() => open(file, 'r'));
+    try {
+      return await handle.readFile('utf8');
+    } finally {
+      await handle.close();
+    }
   } catch (err) {
     return { reason: 'read_error', detail: err instanceof Error ? err.message : String(err) };
   }

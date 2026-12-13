@@ -1,6 +1,8 @@
+import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { pipeline, Readable } from 'node:stream';
 import * as zlib from 'node:zlib';
+import { retryOpen } from './fsutil.js';
 import { defined } from './util.js';
 
 /**
@@ -22,6 +24,15 @@ export const ZSTD_MISSING = 'zstd is not available';
 /** True for a file `readLines` decompresses: its name ends in `.zst`. */
 export const isZstdFile = (file: string): boolean => file.toLowerCase().endsWith('.zst');
 
+function readStream(file: string, highWaterMark: number, end?: number): Promise<AsyncIterable<Buffer>> {
+  return retryOpen(async () => {
+    const stream = createReadStream(file, defined({ highWaterMark, end }));
+    // Opening is asynchronous. Once open, leave read errors to the iterator.
+    await once(stream, 'open');
+    return stream;
+  });
+}
+
 /**
  * The bytes of a file, decompressed when its name ends in `.zst`, cut after
  * `byteLimit` bytes (counted after decompression) when one is given. The
@@ -32,7 +43,7 @@ export async function* fileChunks(file: string, highWaterMark: number, byteLimit
   if (byteLimit !== undefined && byteLimit <= 0) return;
   if (!isZstdFile(file)) {
     // `end` is inclusive.
-    yield* createReadStream(file, defined({ highWaterMark, end: byteLimit === undefined ? undefined : byteLimit - 1 })) as AsyncIterable<Buffer>;
+    yield* await readStream(file, highWaterMark, byteLimit === undefined ? undefined : byteLimit - 1);
     return;
   }
   if (!createZstdDecompress) throw new Error(`${ZSTD_MISSING} in Node ${process.versions.node}; reading .zst files needs Node 22.15 or later (23.8 or later on Node 23)`);
@@ -45,7 +56,7 @@ export async function* fileChunks(file: string, highWaterMark: number, byteLimit
   // incomplete or anything follows it.
   const frame = new ZstdFrame();
   async function* framed(): AsyncGenerator<Buffer> {
-    for await (const chunk of createReadStream(file, { highWaterMark }) as AsyncIterable<Buffer>) {
+    for await (const chunk of await readStream(file, highWaterMark)) {
       const n = frame.take(chunk);
       if (n) yield chunk.subarray(0, n);
       if (frame.problem) return;
