@@ -1,6 +1,7 @@
 import { readdir, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { FindOptions } from './options.js';
 import type { AgentId, SessionRef } from './schema.js';
 
@@ -160,4 +161,19 @@ export async function makeRef(agent: AgentId, file: string, id: string, extra: P
 /** Like makeRef, but always returns a ref (size 0, epoch mtime when the path cannot be read). */
 export async function refAt(agent: AgentId, file: string, id: string, extra: Partial<SessionRef>): Promise<SessionRef> {
   return (await makeRef(agent, file, id, extra)) ?? { agent, id, file, size: 0, modifiedAt: new Date(0).toISOString(), ...extra };
+}
+
+// A Windows writer or virus scanner may briefly deny shared reads. Retry
+// only the open: restarting a stream could deliver the same records twice.
+export async function retryOpen<T>(openFile: () => Promise<T>, platform = process.platform): Promise<T> {
+  if (platform !== 'win32') return openFile();
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await openFile();
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (attempt >= 3 || (code !== 'EBUSY' && code !== 'EPERM')) throw err;
+      await delay(50);
+    }
+  }
 }
