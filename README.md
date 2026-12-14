@@ -218,6 +218,47 @@ Text output uses local time by default. Use `show <id|path> --utc` to display th
 
 Stats CSV contains one header and one row per date, agent, model and speed. Unpriced rows have an empty cost. Diagnostics go to standard error. A text cell starting with `=`, `+`, `-` or `@` gets a leading apostrophe, so a spreadsheet shows it as text. When opening the CSV in a spreadsheet, import text columns as text to preserve model names.
 
+### doctor --json
+
+`agent-session-trail doctor --json` outputs a `DoctorReport` JSON object (`src/doctor.ts`) with full file paths (or redacted tokens with `--redact`):
+
+- `schemaVersion`: `number` — report schema version (`SCHEMA_VERSION`, currently `1`).
+- `generatedAt`: `string` — ISO 8601 UTC timestamp when the report was generated.
+- `clean`: `boolean` — `true` when nothing was unknown, no unknown fields appeared, and nothing was invalid in the files read (can be `true` while `storesNeedingSqlite` or `compressedNotRead` is above `0`).
+- `storesNeedingSqlite`: `number` — total SQLite stores across all agents that could not be opened because `node:sqlite` is unavailable.
+- `compressedNotRead`: `number` — total compressed `.jsonl.zst` session files across all agents that were listed but not read (no zstd decoder).
+- `agents`: `AgentReport[]` — per-agent reports, sorted by `agent`:
+  - `agent`: `string` — agent id (`claude-code`, `codex`, etc.).
+  - `files`: `number` — session files or stores checked for this agent.
+  - `records`: `number` — total source records read for this agent.
+  - `mapped`: `number` — records normalised into `SessionEvent`s.
+  - `passthrough`: `number` — records recognised by the adapter but kept as `meta` events.
+  - `unknown`: `number` — unrecognised records (unknown types or malformed records).
+  - `invalid`: `number` — unparseable lines or read errors.
+  - `coverage`: `number` — share of records recognised (`(mapped + passthrough) / records`, `0` to `1`, or `1` when `records` is `0`).
+  - `mappedShare`: `number` — share of records normalised (`mapped / records`, `0` to `1`, or `1` when `records` is `0`).
+  - `orphanToolResults`: `number` — tool results with no earlier matching tool call in the same file.
+  - `unansweredToolCalls`: `number` — tool calls (excluding `web_search`) with no matching tool result in the same file.
+  - `sessionsWithoutUsage` *(optional)*: `number` — present when `> 0`; sessions whose files hold no token counts (`usageRecorded: false`).
+  - `invalidLines`: `{ file: string; line: number; reason: string; detail?: string }[]` — up to 50 parse or read error examples (file path, 1-based line number, reason, and optional `detail` on `read_error`).
+  - `storesNeedingSqlite` *(optional)*: `number` — present when `> 0`; SQLite stores of this agent skipped without `node:sqlite`.
+  - `compressedNotRead` *(optional)*: `number` — present when `> 0`; `.jsonl.zst` files of this agent skipped without zstd.
+  - `historyNotRead` *(optional)*: `number` — present when `> 0`; sessions whose `history_base` referenced file could not be read whole.
+  - `copiedCalls`: `number` — model calls whose `dedupeKey` appeared in an earlier session of this agent (copies in resumed or forked sessions that `stats` counts once).
+  - `sessionsWithCopies`: `number` — sessions of this agent holding at least one copied call.
+  - `repeatedInFile` *(optional)*: `number` — present when `> 0`; model calls recorded more than once inside one session file too far apart to be merged.
+  - `notes`: `string[]` — plain-language notes about copied calls, repeated-in-file calls, or unread files/stores.
+  - `versions`: `VersionReport[]` — per-agent-version breakdown, sorted by version (`"unknown"` first):
+    - `version`: `string` — agent version string, or `"unknown"` when absent.
+    - `files`: `number` — files with records attributed to this version.
+    - `records`: `number` — total records attributed to this version.
+    - `mapped`: `number` — mapped records for this version.
+    - `passthrough`: `number` — passthrough (`meta`) records for this version.
+    - `unknown`: `number` — unknown records for this version.
+    - `invalid`: `number` — invalid lines/records for this version.
+    - `unknownTypes`: `Record<string, number>` — unrecognised record types mapped to occurrence counts.
+    - `unknownFields`: `Record<string, number>` — unrecognised fields (or `:type` mismatches), keyed as `"<recordType> <field>"`, mapped to occurrence counts.
+
 ## Safety
 
 agent-session-trail never modifies agent files or databases and makes no network connections. The only file of its own it writes is its usage cache (see [Usage cache](#usage-cache)); reading a SQLite store can create the store's side files, as described below. Session content printed by `list` and `show` has terminal control characters escaped. A hostile or broken file becomes `unknown` events, never an exception.
