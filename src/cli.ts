@@ -20,6 +20,7 @@ Usage:
   agent-session-trail stats [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--json | --csv]
                        [--no-cache] [--workers <n>]
   agent-session-trail doctor [--agent <a[,a...]>] [--file <path>]... [--json] [--strict] [--redact]
+  agent-session-trail completion bash|zsh|fish
 
 Agents: ${AGENTS.join(', ')}.
 Each agent's sessions are read from its default folder or the variable the
@@ -53,6 +54,7 @@ when neither exists none is created (Node 22.15 or later).
            SQLite store could not be checked on this Node. --redact replaces
            every path with the agent and a short hash, for pasting into an
            issue.
+  completion  Print a shell tab-completion script for bash, zsh or fish.
 `;
 
 interface Args {
@@ -75,6 +77,7 @@ const COMMANDS: Record<string, { flags: readonly string[]; positional: number }>
   show: { flags: ['json', 'ndjson', 'full', 'meta', 'utc'], positional: 1 },
   stats: { flags: ['agent', 'since', 'until', 'utc', 'json', 'csv', 'no-cache', 'workers'], positional: 0 },
   doctor: { flags: ['agent', 'file', 'json', 'strict', 'redact'], positional: 0 },
+  completion: { flags: [], positional: 1 },
 };
 const GLOBAL_FLAGS = ['help', 'version'];
 
@@ -558,6 +561,197 @@ async function cmdDoctor(a: Args): Promise<void> {
   }
 }
 
+function bashCompletion(): string {
+  const cmds = Object.keys(COMMANDS).join(' ');
+  const globalOpts = GLOBAL_FLAGS.map((f) => `--${f}`).join(' ');
+  const agents = AGENTS.join(' ');
+  const cases = Object.entries(COMMANDS)
+    .map(([name, spec]) => {
+      const opts = [...spec.flags.map((f) => `--${f}`), ...GLOBAL_FLAGS.map((f) => `--${f}`)].join(' ');
+      return `      ${name}) opts="${opts}" ;;`;
+    })
+    .join('\n');
+  return `# bash completion for agent-session-trail
+_agent_session_trail() {
+  local cur prev prev2 cmd opts agents
+  cur="\${COMP_WORDS[COMP_CWORD]}"
+  prev=""
+  prev2=""
+  if [ "$COMP_CWORD" -ge 1 ]; then
+    prev="\${COMP_WORDS[COMP_CWORD-1]}"
+  fi
+  if [ "$COMP_CWORD" -ge 2 ]; then
+    prev2="\${COMP_WORDS[COMP_CWORD-2]}"
+  fi
+  agents="${agents}"
+
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    COMPREPLY=( $(compgen -W "${cmds} ${globalOpts}" -- "$cur") )
+    return 0
+  fi
+
+  cmd="\${COMP_WORDS[1]}"
+  if [ "$prev" = "--agent" ] || { [ "$prev" = "=" ] && [ "$prev2" = "--agent" ]; }; then
+    if [[ "$cur" == *,* ]]; then
+      local prefix="\${cur%,*},"
+      local candidates="" a
+      for a in $agents; do
+        candidates="$candidates $prefix$a"
+      done
+      COMPREPLY=( $(compgen -W "$candidates" -- "$cur") )
+    else
+      COMPREPLY=( $(compgen -W "$agents" -- "$cur") )
+    fi
+    return 0
+  fi
+
+  if [ "$prev" = "--file" ] || { [ "$prev" = "=" ] && [ "$prev2" = "--file" ]; }; then
+    COMPREPLY=( $(compgen -f -- "$cur") )
+    return 0
+  fi
+
+  if [ "$cmd" = "completion" ] && [ "$COMP_CWORD" -eq 2 ] && [[ "$cur" != -* ]]; then
+    COMPREPLY=( $(compgen -W "bash zsh fish" -- "$cur") )
+    return 0
+  fi
+
+  if [[ "$cur" == -* ]]; then
+    opts="${globalOpts}"
+    case "$cmd" in
+${cases}
+    esac
+    COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+    return 0
+  fi
+}
+complete -F _agent_session_trail agent-session-trail`;
+}
+
+function zshCompletion(): string {
+  const agents = AGENTS.join(' ');
+  const globalArgs = GLOBAL_FLAGS.map((f) => `'--${f}[${f}]'`).join(' ');
+  const cmdSpecs = Object.keys(COMMANDS)
+    .map((name) => `    '${name}:${name} command'`)
+    .join('\n');
+  const cmdCases = Object.entries(COMMANDS)
+    .map(([name, spec]) => {
+      const args: string[] = [];
+      for (const f of [...spec.flags, ...GLOBAL_FLAGS]) {
+        if (f === 'agent') {
+          args.push(`'*--agent=[filter by agent]:agent:_agent_session_trail_agents'`);
+        } else if (f === 'file') {
+          args.push(`'*--file=[session file path]:file:_files'`);
+        } else if (BOOLEAN.has(f)) {
+          args.push(`'--${f}'`);
+        } else {
+          args.push(`'--${f}=[value]:value:'`);
+        }
+      }
+      if (name === 'completion') {
+        args.push(`'1:shell:(bash zsh fish)'`);
+      } else if (name === 'show') {
+        args.push(`'1:session:_files'`);
+      }
+      return `      (${name})\n        _arguments ${args.join(' ')}\n        ;;`;
+    })
+    .join('\n');
+  return `#compdef agent-session-trail
+
+_agent_session_trail_agents() {
+  local -a agents
+  agents=(${agents})
+  compset -P '*,'
+  compadd -- $agents
+}
+
+_agent_session_trail() {
+  local -a commands
+  commands=(
+${cmdSpecs}
+  )
+
+  _arguments -C \\
+    ${globalArgs} \\
+    '1: :->cmds' \\
+    '*::arg:->args'
+
+  case "$state" in
+    (cmds)
+      _describe 'command' commands
+      ;;
+    (args)
+      case "$line[1]" in
+${cmdCases}
+      esac
+      ;;
+  esac
+}
+
+_agent_session_trail "$@"`;
+}
+
+function fishCompletion(): string {
+  const agents = AGENTS.join(' ');
+  const cmds = Object.keys(COMMANDS);
+  const lines: string[] = [
+    '# fish completion for agent-session-trail',
+    'complete -c agent-session-trail -f',
+    'function __agent_session_trail_agents',
+    '  set -l tok (commandline -ct)',
+    "  if string match -q '*,*' -- $tok",
+    "    set -l prefix (string replace -r ',[^,]*$' ',' -- $tok)",
+    `    for a in ${agents}`,
+    '      echo $prefix$a',
+    '    end',
+    '  else',
+    `    printf '%s\\n' ${agents}`,
+    '  end',
+    'end',
+  ];
+  for (const f of GLOBAL_FLAGS) {
+    lines.push(`complete -c agent-session-trail -l ${f}`);
+  }
+  for (const name of cmds) {
+    lines.push(`complete -c agent-session-trail -n '__fish_use_subcommand' -a ${name}`);
+  }
+  lines.push(`complete -c agent-session-trail -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish'`);
+  for (const [name, spec] of Object.entries(COMMANDS)) {
+    const others = cmds.filter((c) => c !== name).join(' ');
+    const cond = others
+      ? `__fish_seen_subcommand_from ${name}; and not __fish_seen_subcommand_from ${others}`
+      : `__fish_seen_subcommand_from ${name}`;
+    for (const f of spec.flags) {
+      if (f === 'agent') {
+        lines.push(`complete -c agent-session-trail -n '${cond}' -l agent -x -a '(__agent_session_trail_agents)'`);
+      } else if (f === 'file') {
+        lines.push(`complete -c agent-session-trail -n '${cond}' -l file -r -F`);
+      } else if (BOOLEAN.has(f)) {
+        lines.push(`complete -c agent-session-trail -n '${cond}' -l ${f}`);
+      } else {
+        lines.push(`complete -c agent-session-trail -n '${cond}' -l ${f} -x`);
+      }
+    }
+  }
+  return lines.join('\n');
+}
+
+function cmdCompletion(a: Args): void {
+  const shell = a.positional[0];
+  switch (shell) {
+    case 'bash':
+      out(bashCompletion());
+      return;
+    case 'zsh':
+      out(zshCompletion());
+      return;
+    case 'fish':
+      out(fishCompletion());
+      return;
+    default:
+      fail(`completion needs a shell: bash, zsh or fish${shell ? ` (got "${shell}")` : ''}`);
+  }
+}
+
 /** A real calendar day as YYYY-MM-DD (2026-02-30 and 2026-13-45 are refused). */
 function isDay(v: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
@@ -591,6 +785,8 @@ async function main(): Promise<void> {
       return cmdStats(a);
     case 'doctor':
       return cmdDoctor(a);
+    case 'completion':
+      return cmdCompletion(a);
     default:
       fail(`unknown command "${a.cmd}"\n\n${HELP}`);
   }

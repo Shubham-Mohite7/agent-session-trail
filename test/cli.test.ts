@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
+import { AGENTS } from '../src/schema.js';
 import { CLAUDE_DIR, CLAUDE_DRIFT, CODEX_HOME, HAS_SQLITE, isolatedEnv } from './helpers.js';
 
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -167,4 +168,29 @@ test('an unknown or empty agent inside a --agent list is an error with exit code
   const empty = run('list', '--agent', 'claude-code,');
   assert.equal(empty.code, 2);
   assert.match(empty.err, /empty agent name in --agent "claude-code,"/);
+});
+
+test('completion prints bash, zsh and fish scripts containing all commands and agents', (t) => {
+  const commands = ['list', 'show', 'stats', 'doctor', 'completion'];
+  for (const shell of ['bash', 'zsh', 'fish']) {
+    const r = run('completion', shell);
+    assert.equal(r.code, 0, r.err);
+    for (const cmd of commands) assert.ok(r.out.includes(cmd), `${shell} missing command ${cmd}`);
+    for (const agent of AGENTS) assert.ok(r.out.includes(agent), `${shell} missing agent ${agent}`);
+    assert.ok(r.out.includes('help') && r.out.includes('version'), `${shell} missing global flags`);
+  }
+  assert.equal(run('completion').code, 2);
+  assert.equal(run('completion', 'tcsh').code, 2);
+
+  if (process.platform === 'win32') {
+    t.skip('bash syntax check skipped on Windows');
+    return;
+  }
+  const bashOut = run('completion', 'bash').out;
+  const check = spawnSync('bash', ['-n'], { input: bashOut, encoding: 'utf8' });
+  if ((check.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    t.skip('bash not available');
+    return;
+  }
+  assert.equal(check.status, 0, check.stderr);
 });
