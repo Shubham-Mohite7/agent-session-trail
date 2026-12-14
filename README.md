@@ -55,9 +55,8 @@ More: [docs/adopting.md](docs/adopting.md) (one example per common parser job) a
 
 ## Projects using agent-session-trail
 
-- [keyless-agent](https://github.com/yashgupta-11/keyless-agent): a local gateway that lets coding agents use API keys without holding them, and a cleaner for secrets left in agent files.
-- [skill-xray](https://github.com/yashgupta-11/skill-xray): a scanner for malicious agent skills, MCP servers and plugins before install.
-<!-- LEAD: two new packages built on agent-session-trail on 2026-12-14 go here, one line each: [name](repo URL): what it is. -->
+<!-- LEAD: list each package only once its release that depends on agent-session-trail is on npm. -->
+None listed yet.
 
 To add a project, open a pull request that adds one line here.
 
