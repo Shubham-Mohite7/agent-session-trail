@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -31,6 +31,40 @@ test('list shows sessions newest first and hides subagents by default', () => {
   const text = run('list');
   assert.equal(text.code, 0);
   assert.match(text.out, /7 sessions/);
+});
+
+test('list filters inclusive modification days before limiting, in local time or UTC', (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'trail-list-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const dir = join(home, 'sessions', '2026', '11', '10');
+  mkdirSync(dir, { recursive: true });
+  for (const [i, date] of ['2026-11-19T12:00Z', '2026-11-20T01:00Z', '2026-11-21T12:00Z'].entries()) {
+    const file = join(dir, `rollout-2026-11-10T10-00-00-11111111-1111-4111-8111-11111111111${i}.jsonl`);
+    writeFileSync(file, '{}\n');
+    utimesSync(file, new Date(date), new Date(date));
+  }
+  function list(...flags: string[]) {
+    const r = spawnSync(process.execPath, [CLI, 'list', '--agent', 'codex', '--no-peek', '--json', ...flags], {
+      env: isolatedEnv({ CODEX_HOME: home, TZ: 'America/Los_Angeles' }),
+      encoding: 'utf8',
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout) as { total: number; sessions: { ref: { modifiedAt: string } }[] };
+  }
+  const local = list('--until', '2026-11-19', '--limit', '1');
+  assert.equal(local.total, 2);
+  assert.deepEqual(local.sessions.map((s) => s.ref.modifiedAt), ['2026-11-20T01:00:00.000Z']);
+  assert.equal(list('--since', '2026-11-20').total, 1);
+  const utc = list('--utc', '--since', '2026-11-20', '--until', '2026-11-20');
+  assert.deepEqual(utc.sessions.map((s) => s.ref.modifiedAt), ['2026-11-20T01:00:00.000Z']);
+});
+
+test('list rejects invalid dates like stats', () => {
+  for (const flag of ['--since', '--until']) {
+    const r = run('list', flag, '2026-02-29');
+    assert.equal(r.code, 2);
+    assert.equal(r.err, run('stats', flag, '2026-02-29').err);
+  }
 });
 
 test('show prints text, JSON and NDJSON for an id prefix', () => {
