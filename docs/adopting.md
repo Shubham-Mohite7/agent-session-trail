@@ -240,5 +240,5 @@ Each agent also has its own location option (`claudeDirs`, `codexHome`, `geminiH
 ## What is not covered
 
 - Live tailing: there is no API that follows a file as an agent writes it. Reread the session, or use `collectUsage` with `cache: true`, which rereads only changed sessions.
-- Real-file verification: only Claude Code and Codex have been read against real files. The other fifteen readers follow each agent's published source and are tested on hand-made files. A `doctor --redact` report from a user of one of those agents is the most useful issue to open.
+- Real-file verification: only Claude Code and Codex have been read against real files. The other fifteen readers follow each agent's published source (Cursor, which is closed source: other open parsers) and are tested on hand-made files. A `doctor --redact` report from a user of one of those agents is the most useful issue to open.
 - Prices change over time; the table holds one price per model, so calls made before a price change are priced at the later rate.

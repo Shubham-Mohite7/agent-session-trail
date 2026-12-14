@@ -13,11 +13,11 @@ Status: version 0.1.3. The API may change before 1.0 (see [Stability](#stability
 
 ## At a glance
 
-- Agents: seventeen (table under [Agents](#agents)). Claude Code (2.1.285 to 2.1.337) and Codex CLI (0.128.0 to 0.158.0-alpha) have been read against real files. The other fifteen follow each agent's published source at pinned commits and are tested on hand-made files.
+- Agents: seventeen (table under [Agents](#agents)). Claude Code (2.1.285 to 2.1.337) and Codex CLI (0.128.0 to 0.158.0-alpha) have been read against real files. The other fifteen follow each agent's published source at pinned commits (Cursor, which is closed source: other open parsers) and are tested on hand-made files.
 - Schema: `SessionRef` from discovery, a stream of `SessionEvent`s per session (eleven kinds), and a `Session` summary. `SCHEMA_VERSION` is 1; new event kinds and optional fields keep it (see [Schema](#schema)).
 - Token usage: one rule for every agent. `input` excludes cache reads and writes, `output` includes reasoning, cache writes carry their one-hour subset. Each call carries a `dedupeKey`, so calls copied into resumed and forked sessions count once.
 - No runtime dependencies. ESM with bundled types; CommonJS can `require()` it.
-- Read-only: agent files and databases are never written, and nothing goes over the network. The only file the library writes is its usage cache, and only when asked (`cache: true`).
+- Read-only: agent files and databases are never modified, and nothing goes over the network. The only file of its own the library writes is its usage cache, and only when asked (`cache: true`). Reading a SQLite store in WAL mode can create its empty `-wal` and `-shm` side files (see [Safety](#safety)).
 - Never throws on file content: invalid JSON, I/O and database errors and unknown records become `unknown` events with the raw data.
 - Drift detection: `doctor` lists, per agent and agent version, every record type and field the readers do not know. `--strict` exits 1 for CI.
 - Node 22.13 or later. Tested on Linux, macOS and Windows with Node 22, 24 and 26.
@@ -87,7 +87,7 @@ Every location honours the environment variable the agent itself reads, and ever
 
 ## Limits
 
-Only Claude Code and Codex CLI have been read against real files. The other adapters follow each agent's published source at pinned commits and are tested on hand-made files. Token rules for the older history of those agents are the most likely place for an error. Reports from people who use those agents are the most useful contribution, made with `agent-session-trail doctor --redact` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
+Only Claude Code and Codex CLI have been read against real files. The other adapters follow each agent's published source at pinned commits (Cursor, which is closed source: other open parsers) and are tested on hand-made files. Token rules for the older history of those agents are the most likely place for an error. Reports from people who use those agents are the most useful contribution, made with `agent-session-trail doctor --redact` (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 Cursor keeps no usable token counts on disk: current builds write every count as zero and the Agent CLI writes none. agent-session-trail reports Cursor usage only where a real count exists, never estimates it, and marks every other session `usageRecorded: false` (unknown, not free). Cursor is closed source, so its adapter is reverse-engineered from open parsers and is the most likely to drift.
 
@@ -219,7 +219,7 @@ Stats CSV contains one header and one row per date, agent, model and speed. Unpr
 
 ## Safety
 
-agent-session-trail is read-only on agent files and databases and makes no network connections. The only file it writes is its own usage cache (see [Usage cache](#usage-cache)). Session content printed by `list` and `show` has terminal control characters escaped. A hostile or broken file becomes `unknown` events, never an exception.
+agent-session-trail never modifies agent files or databases and makes no network connections. The only file of its own it writes is its usage cache (see [Usage cache](#usage-cache)); reading a SQLite store can create the store's side files, as described below. Session content printed by `list` and `show` has terminal control characters escaped. A hostile or broken file becomes `unknown` events, never an exception.
 
 A SQLite store in WAL mode (OpenCode, Kilo, Goose, Crush) is read through its `-wal` and `-shm` files when they exist, as any SQLite reader does: that is how the agent leaves them while it runs. When neither exists, on Node 22.15 or later the store is opened as immutable and neither is created. Node 22.13 and 22.14 cannot open it that way, so SQLite creates both there. When only one of the two exists, SQLite creates the other. Side files are never deleted.
 
