@@ -286,7 +286,7 @@ npm run build
 node dist/cli.js doctor --strict
 ```
 
-CI runs the tests on Linux, macOS and Windows on Node 22, 24 and 26, plus Node 22.13.0 (lowest supported) and Node 22.12.0 (no `node:sqlite`) on Linux. The repository is at https://github.com/yashgupta-11/agent-session-trail. See [CONTRIBUTING.md](CONTRIBUTING.md) for fixture rules and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for the code of conduct (Contributor Covenant 3.0).
+CI runs the tests on Linux, macOS and Windows on Node 22, 24 and 26, plus Node 22.13.0 (lowest supported) and Node 22.12.0 (no `node:sqlite`) on Linux. The repository is at https://github.com/yashgupta-11/agent-session-trail. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, how to claim an issue and fixture rules, the pinned [Start here](https://github.com/yashgupta-11/agent-session-trail/issues/69) issue for small issues to begin with, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for the code of conduct (Contributor Covenant 3.0).
 
 ## Sources and credits
 

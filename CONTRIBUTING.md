@@ -2,7 +2,33 @@
 
 Contributions of three kinds help most: a new agent adapter, a fix when an agent changes its format, and a report from someone who runs an agent this library has only read from source. Send issues and pull requests to https://github.com/yashgupta-11/agent-session-trail.
 
-## Setup
+## Five-minute setup
+
+```
+git clone https://github.com/<your-account>/agent-session-trail
+cd agent-session-trail
+npm install
+npm test
+node dist/cli.js --help
+```
+
+The tests read hand-written fixtures only; nothing on your machine is read.
+
+## Your first pull request
+
+Issues labelled [`good first issue`](https://github.com/yashgupta-11/agent-session-trail/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22good%20first%20issue%22%20no%3Aassignee) are small and self-contained: each names the files to change, the acceptance criteria and the test to write. Issues labelled `help wanted` are larger, and `new agent` issues add a reader for one more agent. The pinned issue "Start here" groups them by area.
+
+## Claiming an issue
+
+1. Comment on the issue that you are taking it. The issue is assigned to you.
+2. Open a pull request within 7 days, a draft is fine, with `Closes #<number>` in its description.
+3. A claim with no pull request and no update after 7 days is open to others again. A comment on the issue says so; the first person to comment after that takes it, and the earlier claimant can claim it again the same way.
+4. One open claim per person until their first pull request is merged.
+5. A pull request for an issue nobody has claimed is welcome without a claim.
+
+Small fixes found in review may be added as a commit on top of your pull request before it is merged, so your commits and your credit stay in the history. Each merged contribution is credited by name in [CHANGELOG.md](CHANGELOG.md).
+
+## Commands
 
 ```
 npm install        # installs TypeScript and builds dist/ through the prepare script
