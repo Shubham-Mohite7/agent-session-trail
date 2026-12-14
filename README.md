@@ -55,8 +55,10 @@ More: [docs/adopting.md](docs/adopting.md) (one example per common parser job) a
 
 ## Projects using agent-session-trail
 
-<!-- LEAD: list each package only once its release that depends on agent-session-trail is on npm. -->
-None listed yet.
+- [agent-session-trail-mcp](https://github.com/yashgupta-11/agent-session-trail-mcp): an MCP server that lets any MCP client list, read, search and total past coding-agent sessions.
+- [agent-session-search](https://github.com/yashgupta-11/agent-session-search): a CLI that searches every agent's sessions and exports one to Markdown or HTML.
+- [keyless-agent](https://github.com/yashgupta-11/keyless-agent): a local gateway that lets coding agents use API keys without holding them; its leak scanner finds transcripts through agent-session-trail.
+- [skill-xray](https://github.com/yashgupta-11/skill-xray): a pre-install scanner for agent skills, MCP servers and plugins; `skill-xray history` lists what past sessions used through agent-session-trail.
 
 To add a project, open a pull request that adds one line here.
 
