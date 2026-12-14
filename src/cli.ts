@@ -6,7 +6,8 @@ import { findSessions, refForFile, type FindOptions } from './discover.js';
 import { peekSession, readEvents, SessionBuilder } from './read.js';
 import { rewriteReportPaths, type PathMode } from './redact.js';
 import { AGENTS, type AgentId, type SessionEvent, type SessionRef } from './schema.js';
-import { UNPRICED_MODELS, findPrice } from './pricing.js';
+import { PRICE_OVERRIDES, PRICE_SOURCE, UNPRICED_MODELS, findPrice, type ModelPrice } from './pricing.js';
+import { PRICES as GENERATED_PRICES } from './pricing-data.js';
 import { dayOf } from './stats.js';
 import { collectUsage, type CollectUsageOptions } from './usage.js';
 import { plural } from './util.js';
@@ -20,6 +21,7 @@ Usage:
   agent-session-trail stats [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--json | --csv]
                        [--no-cache] [--workers <n>]
   agent-session-trail doctor [--agent <a[,a...]>] [--file <path>]... [--json] [--strict] [--redact]
+  agent-session-trail price <model> [--json]
 
 Agents: ${AGENTS.join(', ')}.
 Each agent's sessions are read from its default folder or the variable the
@@ -53,6 +55,8 @@ when neither exists none is created (Node 22.15 or later).
            SQLite store could not be checked on this Node. --redact replaces
            every path with the agent and a short hash, for pasting into an
            issue.
+  price    Per-million-token rates, prompt tiers, fast-mode rates and source
+           for one model. Exits 1 when the model is unknown.
 `;
 
 interface Args {
@@ -75,6 +79,7 @@ const COMMANDS: Record<string, { flags: readonly string[]; positional: number }>
   show: { flags: ['json', 'ndjson', 'full', 'meta', 'utc'], positional: 1 },
   stats: { flags: ['agent', 'since', 'until', 'utc', 'json', 'csv', 'no-cache', 'workers'], positional: 0 },
   doctor: { flags: ['agent', 'file', 'json', 'strict', 'redact'], positional: 0 },
+  price: { flags: ['json'], positional: 1 },
 };
 const GLOBAL_FLAGS = ['help', 'version'];
 
@@ -558,6 +563,86 @@ async function cmdDoctor(a: Args): Promise<void> {
   }
 }
 
+const isSnapshotOf = (key: string, model: string): boolean =>
+  key.length === model.length + 9 && key.startsWith(model + '-') && /^\d{8}$/.test(key.slice(model.length + 1));
+
+async function cmdPrice(a: Args): Promise<void> {
+  const model = a.positional[0];
+  if (!model) fail('price needs a model name');
+  const trimmed = model.trim();
+  const hit = findPrice(trimmed);
+  if (!hit) {
+    const unpriced = UNPRICED_MODELS[trimmed] ?? UNPRICED_MODELS[trimmed.toLowerCase()];
+    if (unpriced) {
+      if (has(a, 'json')) {
+        out(JSON.stringify({ model: trimmed, unpriced: true, ...unpriced }, null, 2));
+        return;
+      }
+      out(`${trimmed}: unpriced`);
+      out(`Reason: ${unpriced.reason}`);
+      out(`Source: ${unpriced.source} (${unpriced.date})`);
+      return;
+    }
+    process.stderr.write(escapeControls(`agent-session-trail: unknown model "${model}"`) + '\n');
+    process.exit(1);
+  }
+  const p = hit.price;
+  if (has(a, 'json')) {
+    out(JSON.stringify(p, null, 2));
+    return;
+  }
+  const rate = (x: number): string => `$${x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 6 })}`;
+  const printRateBlock = (
+    prefix: string,
+    r: { input: number; output: number; reasoningOutput?: number; cacheRead?: number; cacheWrite?: number; cacheWrite1h?: number },
+    fallback?: { cacheRead?: number; cacheWrite?: number; cacheWrite1h?: number },
+  ): void => {
+    const effRead = r.cacheRead ?? fallback?.cacheRead ?? r.input;
+    const effWrite = r.cacheWrite ?? fallback?.cacheWrite ?? r.input;
+    const effWrite1h = r.cacheWrite1h ?? fallback?.cacheWrite1h ?? effWrite;
+    out(`${prefix}Input:            ${rate(r.input)} / MTok`);
+    out(`${prefix}Output:           ${rate(r.output)} / MTok`);
+    if (r.reasoningOutput !== undefined) out(`${prefix}Reasoning output: ${rate(r.reasoningOutput)} / MTok`);
+    out(`${prefix}Cache read:       ${rate(effRead)} / MTok${r.cacheRead === undefined ? ' (fallback)' : ''}`);
+    out(`${prefix}Cache write:      ${rate(effWrite)} / MTok${r.cacheWrite === undefined ? ' (fallback)' : ''}`);
+    out(`${prefix}Cache write (1h): ${rate(effWrite1h)} / MTok${r.cacheWrite1h === undefined ? ' (fallback)' : ''}`);
+  };
+
+  out(hit.key === trimmed ? hit.key : `${trimmed} (${hit.key})`);
+  printRateBlock('  ', p);
+  const tiers = p.tiers ?? (p.tier ? [p.tier] : []);
+  for (const t of tiers) {
+    out(`Prompt > ${n(t.above)} tokens:`);
+    printRateBlock('  ', t, p);
+  }
+  if (p.fast) {
+    const f = p.fast;
+    const scale = (std: number | undefined): number | undefined => (std === undefined || !(p.input > 0) ? undefined : (std * f.input) / p.input);
+    const fRead = f.cacheRead ?? scale(p.cacheRead);
+    const fWrite = f.cacheWrite ?? scale(p.cacheWrite);
+    const fWrite1h = f.cacheWrite1h ?? scale(p.cacheWrite1h);
+    out('Fast mode:');
+    printRateBlock('  ', {
+      input: f.input,
+      output: f.output,
+      ...(fRead !== undefined ? { cacheRead: fRead } : {}),
+      ...(fWrite !== undefined ? { cacheWrite: fWrite } : {}),
+      ...(fWrite1h !== undefined ? { cacheWrite1h: fWrite1h } : {}),
+    });
+    if (f.tier) {
+      out(`Fast mode prompt > ${n(f.tier.above)} tokens:`);
+      printRateBlock('  ', f.tier, f);
+    }
+  }
+  const inGenerated = Object.hasOwn(GENERATED_PRICES, hit.key);
+  const overrides = PRICE_OVERRIDES.filter((o) => o.models.includes(hit.key) || o.models.some((m) => isSnapshotOf(hit.key, m)));
+  if (inGenerated) out(`Source: ${PRICE_SOURCE.name} at ${PRICE_SOURCE.commit.slice(0, 10)} (${PRICE_SOURCE.date}) — ${PRICE_SOURCE.url}`);
+  for (const o of overrides) {
+    out(`${inGenerated ? 'Override source' : 'Source'}: ${o.source} (${o.date})`);
+    out(`  ${o.note}`);
+  }
+}
+
 /** A real calendar day as YYYY-MM-DD (2026-02-30 and 2026-13-45 are refused). */
 function isDay(v: string): boolean {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
@@ -591,6 +676,8 @@ async function main(): Promise<void> {
       return cmdStats(a);
     case 'doctor':
       return cmdDoctor(a);
+    case 'price':
+      return cmdPrice(a);
     default:
       fail(`unknown command "${a.cmd}"\n\n${HELP}`);
   }

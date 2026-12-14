@@ -168,3 +168,52 @@ test('an unknown or empty agent inside a --agent list is an error with exit code
   assert.equal(empty.code, 2);
   assert.match(empty.err, /empty agent name in --agent "claude-code,"/);
 });
+
+test('price prints rates, tiers, fast mode, overrides, unpriced models, JSON and exits 1 when unknown', () => {
+  // Table model
+  const table = run('price', 'claude-haiku-4-5');
+  assert.equal(table.code, 0, table.err);
+  assert.match(table.out, /Input:\s+\$1\.00 \/ MTok/);
+  assert.match(table.out, /Output:\s+\$5\.00 \/ MTok/);
+  assert.match(table.out, /Cache read:\s+\$0\.10 \/ MTok/);
+  assert.match(table.out, /Cache write:\s+\$1\.25 \/ MTok/);
+  assert.match(table.out, /Cache write \(1h\):\s+\$2\.00 \/ MTok/);
+  assert.match(table.out, /LiteLLM model_prices_and_context_window\.json/);
+
+  const tableJson = run('price', 'claude-haiku-4-5', '--json');
+  assert.equal(tableJson.code, 0, tableJson.err);
+  assert.deepEqual(JSON.parse(tableJson.out), { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWrite1h: 2 });
+
+  // Override model (including fast mode on claude-opus-4-7 and full override codex-mini-latest)
+  const override = run('price', 'codex-mini-latest');
+  assert.equal(override.code, 0, override.err);
+  assert.match(override.out, /Input:\s+\$1\.50 \/ MTok/);
+  assert.match(override.out, /Output:\s+\$6\.00 \/ MTok/);
+  assert.match(override.out, /developers\.openai\.com\/api\/docs\/models\/codex-mini-latest \(2026-12-04\)/);
+
+  const fastModel = run('price', 'claude-opus-4-7');
+  assert.equal(fastModel.code, 0, fastModel.err);
+  assert.match(fastModel.out, /Fast mode:/);
+  assert.match(fastModel.out, /Input:\s+\$30\.00 \/ MTok/);
+  assert.match(fastModel.out, /fast-mode \(2026-12-04\)/);
+
+  // Tiered model (multi-tier Qwen model)
+  const tiered = run('price', 'qwen3-coder-plus');
+  assert.equal(tiered.code, 0, tiered.err);
+  assert.match(tiered.out, /Prompt > 32,000 tokens:/);
+  assert.match(tiered.out, /Prompt > 128,000 tokens:/);
+  assert.match(tiered.out, /Prompt > 256,000 tokens:/);
+  const tieredJson = JSON.parse(run('price', 'qwen3-coder-plus', '--json').out) as { tiers?: unknown[] };
+  assert.equal(tieredJson.tiers?.length, 3);
+
+  // Unpriced model
+  const unpriced = run('price', 'codex-auto-review');
+  assert.equal(unpriced.code, 0, unpriced.err);
+  assert.match(unpriced.out, /codex-auto-review: unpriced/);
+  assert.match(unpriced.out, /Reason: .*no per-token rate/);
+
+  // Unknown model exits 1
+  const unknown = run('price', 'no-such-model-xyz');
+  assert.equal(unknown.code, 1);
+  assert.match(unknown.err, /unknown model "no-such-model-xyz"/);
+});

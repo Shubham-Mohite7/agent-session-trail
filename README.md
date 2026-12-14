@@ -207,6 +207,7 @@ agent-session-trail list [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY
 agent-session-trail show <id|path> [--json | --ndjson] [--full] [--meta] [--utc]
 agent-session-trail stats [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--json | --csv] [--no-cache] [--workers <n>]
 agent-session-trail doctor [--agent <a[,a...]>] [--file <path>]... [--json] [--strict] [--redact]
+agent-session-trail price <model> [--json]
 ```
 
 `--agent` can be given more than once or as a comma-separated list (`--agent claude-code,codex`); repeats are ignored.
@@ -217,6 +218,8 @@ agent-session-trail doctor [--agent <a[,a...]>] [--file <path>]... [--json] [--s
 Text output uses local time by default. Use `show <id|path> --utc` to display the session range and event times in UTC. JSON and NDJSON output stay unchanged.
 
 Stats CSV contains one header and one row per date, agent, model and speed. Unpriced rows have an empty cost. Diagnostics go to standard error. A text cell starting with `=`, `+`, `-` or `@` gets a leading apostrophe, so a spreadsheet shows it as text. When opening the CSV in a spreadsheet, import text columns as text to preserve model names.
+
+`price <model>` prints the per-million-token rates (input, output, cache read, cache write, one-hour cache write), prompt tiers, fast-mode rates when present, and the price source (`PRICE_SOURCE` or override page and date), or the reason for an unpriced model (`UNPRICED_MODELS`). Pass `--json` to print the `ModelPrice` object. Unknown models exit 1.
 
 ## Safety
 
