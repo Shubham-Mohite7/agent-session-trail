@@ -15,7 +15,7 @@ import { quietSqliteWarning } from './warnings.js';
 const HELP = `agent-session-trail: read coding agents' session histories
 
 Usage:
-  agent-session-trail list [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--limit <n>] [--subagents] [--no-peek] [--json]
+  agent-session-trail list [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--limit <n>] [--title <text>] [--subagents] [--no-peek] [--json]
   agent-session-trail show <id|path> [--json | --ndjson] [--full] [--meta] [--utc]
   agent-session-trail stats [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--json | --csv]
                        [--no-cache] [--workers <n>]
@@ -42,6 +42,7 @@ when neither exists none is created (Node 22.15 or later).
            listed session are read for its folder and title.
            --since and --until include both endpoints and filter by modification
            day before --limit. --utc uses UTC for days and displayed times.
+           --title keeps sessions whose title contains <text>, case-insensitively.
   show     One session as text, as one JSON document (--json) or as one event
            per line (--ndjson). --meta includes bookkeeping records.
            --utc prints the text header and event times in UTC.
@@ -71,7 +72,7 @@ const BOOLEAN = new Set(['json', 'csv', 'ndjson', 'full', 'meta', 'utc', 'strict
  * it. Anything not listed here is now an error.
  */
 const COMMANDS: Record<string, { flags: readonly string[]; positional: number }> = {
-  list: { flags: ['agent', 'since', 'until', 'utc', 'limit', 'subagents', 'no-peek', 'json'], positional: 0 },
+  list: { flags: ['agent', 'since', 'until', 'utc', 'limit', 'title', 'subagents', 'no-peek', 'json'], positional: 0 },
   show: { flags: ['json', 'ndjson', 'full', 'meta', 'utc'], positional: 1 },
   stats: { flags: ['agent', 'since', 'until', 'utc', 'json', 'csv', 'no-cache', 'workers'], positional: 0 },
   doctor: { flags: ['agent', 'file', 'json', 'strict', 'redact'], positional: 0 },
@@ -229,6 +230,9 @@ function dateRange(a: Args) {
 }
 
 async function cmdList(a: Args): Promise<void> {
+  const titleFilter = flag(a, 'title');
+  const peek = !has(a, 'no-peek');
+  if (titleFilter !== undefined && !peek) fail('--title cannot be used with --no-peek');
   const { since, until } = dateRange(a);
   const utc = has(a, 'utc');
   const refs: SessionRef[] = [];
@@ -248,15 +252,31 @@ async function cmdList(a: Args): Promise<void> {
   const limitArg = flag(a, 'limit') ?? '30';
   if (!/^\d+$/.test(limitArg)) fail('--limit needs a whole number (0 for all)');
   const limit = Number(limitArg);
-  const shown = limit === 0 ? refs : refs.slice(0, limit);
-  const peek = !has(a, 'no-peek');
-  const rows = [];
-  for (const r of shown) {
-    const s = peek ? await peekSession(r) : undefined;
-    rows.push({ ref: r, cwd: s?.cwd, title: s?.title, agentVersion: s?.agentVersion, startedAt: s?.startedAt, models: s?.models });
+  const needle = titleFilter?.toLowerCase();
+  const rowOf = (r: SessionRef, s?: Awaited<ReturnType<typeof peekSession>>) => ({
+    ref: r, cwd: s?.cwd, title: s?.title, agentVersion: s?.agentVersion, startedAt: s?.startedAt, models: s?.models,
+  });
+  let total: number;
+  let rows: ReturnType<typeof rowOf>[];
+  if (needle !== undefined) {
+    const matched: ReturnType<typeof rowOf>[] = [];
+    for (const r of refs) {
+      const s = await peekSession(r);
+      if (s.title !== undefined && s.title.toLowerCase().includes(needle)) matched.push(rowOf(r, s));
+    }
+    total = matched.length;
+    rows = limit === 0 ? matched : matched.slice(0, limit);
+  } else {
+    total = refs.length;
+    const shown = limit === 0 ? refs : refs.slice(0, limit);
+    rows = [];
+    for (const r of shown) {
+      const s = peek ? await peekSession(r) : undefined;
+      rows.push(rowOf(r, s));
+    }
   }
   if (has(a, 'json')) {
-    out(JSON.stringify({ total: refs.length, hiddenSubagents: hidden, sessions: rows }, null, 2));
+    out(JSON.stringify({ total, hiddenSubagents: hidden, sessions: rows }, null, 2));
     return;
   }
   const lines = [['Modified', 'Agent', 'Id', 'Size', ...(peek ? ['Folder', 'Title'] : [])]];
@@ -264,8 +284,8 @@ async function cmdList(a: Args): Promise<void> {
     lines.push([formatTime(r.ref.modifiedAt, utc), r.ref.agent, field(r.ref.id), size(r.ref), ...(peek ? [field(r.cwd ?? ''), oneLine(r.title ?? '', 50)] : [])]);
   }
   out(table(lines, new Set([3])));
-  const more = refs.length - shown.length;
-  const notes = [plural(refs.length, 'session')];
+  const more = total - rows.length;
+  const notes = [plural(total, 'session')];
   if (more > 0) notes.push(`${n(more)} not shown (--limit 0 for all)`);
   if (hidden) notes.push(`${plural(hidden, 'subagent transcript')} hidden (--subagents)`);
   out('\n' + notes.join(', '));

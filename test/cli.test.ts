@@ -67,6 +67,40 @@ test('list rejects invalid dates like stats', () => {
   }
 });
 
+test('list --title filters by title case-insensitively before shortening, and rejects --no-peek', (t) => {
+  const r = run('list', '--title', 'HEALTH CHECK', '--json');
+  assert.equal(r.code, 0, r.err);
+  const j = JSON.parse(r.out) as { total: number; sessions: { ref: { id: string }; title?: string }[] };
+  assert.equal(j.total, 1);
+  assert.deepEqual(j.sessions.map((s) => s.ref.id), ['11111111-1111-4111-8111-111111111111']);
+  assert.equal(j.sessions[0]?.title, 'Health check endpoint');
+
+  const noPeek = run('list', '--title', 'health', '--no-peek');
+  assert.equal(noPeek.code, 2);
+  assert.match(noPeek.err, /--title.*--no-peek|--no-peek.*--title/);
+
+  // Long title: match occurs past the 50-char table column truncation.
+  const home = mkdtempSync(join(tmpdir(), 'trail-title-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const proj = join(home, 'projects', '-work-demo');
+  mkdirSync(proj, { recursive: true });
+  const id = '99999999-9999-4999-8999-999999999999';
+  const longTitle = 'A very long session title that goes well beyond fifty characters before mentioning needle-xyz';
+  writeFileSync(join(proj, `${id}.jsonl`), [
+    JSON.stringify({ type: 'user', sessionId: id, uuid: 'u1', timestamp: '2026-11-20T10:00:00.000Z', message: { role: 'user', content: 'hi' } }),
+    JSON.stringify({ type: 'custom-title', sessionId: id, customTitle: longTitle }),
+  ].join('\n') + '\n');
+  const matched = spawnSync(process.execPath, [CLI, 'list', '--agent', 'claude-code', '--title', 'NEEDLE-XYZ', '--json'], {
+    env: isolatedEnv({ CLAUDE_CONFIG_DIR: home, TZ: 'UTC' }),
+    encoding: 'utf8',
+  });
+  assert.equal(matched.status, 0, matched.stderr);
+  const mj = JSON.parse(matched.stdout) as { total: number; sessions: { ref: { id: string }; title?: string }[] };
+  assert.equal(mj.total, 1);
+  assert.equal(mj.sessions[0]?.ref.id, id);
+  assert.equal(mj.sessions[0]?.title, longTitle);
+});
+
 test('show prints text, JSON and NDJSON for an id prefix', () => {
   const text = run('show', '1111');
   assert.equal(text.code, 0, text.err);
