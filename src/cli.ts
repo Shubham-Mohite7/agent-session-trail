@@ -7,6 +7,7 @@ import { peekSession, readEvents, SessionBuilder } from './read.js';
 import { rewriteReportPaths, type PathMode } from './redact.js';
 import { AGENTS, type AgentId, type SessionEvent, type SessionRef } from './schema.js';
 import { UNPRICED_MODELS, findPrice } from './pricing.js';
+import { dayOf } from './stats.js';
 import { collectUsage, type CollectUsageOptions } from './usage.js';
 import { plural } from './util.js';
 import { quietSqliteWarning } from './warnings.js';
@@ -14,7 +15,7 @@ import { quietSqliteWarning } from './warnings.js';
 const HELP = `agent-session-trail: read coding agents' session histories
 
 Usage:
-  agent-session-trail list [--agent <a[,a...]>] [--limit <n>] [--subagents] [--no-peek] [--json]
+  agent-session-trail list [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--limit <n>] [--subagents] [--no-peek] [--json]
   agent-session-trail show <id|path> [--json | --ndjson] [--full] [--meta] [--utc]
   agent-session-trail stats [--agent <a[,a...]>] [--since YYYY-MM-DD] [--until YYYY-MM-DD] [--utc] [--json | --csv]
                        [--no-cache] [--workers <n>]
@@ -39,6 +40,8 @@ when neither exists none is created (Node 22.15 or later).
 
   list     Sessions, newest first. Without --no-peek the first records of each
            listed session are read for its folder and title.
+           --since and --until include both endpoints and filter by modification
+           day before --limit. --utc uses UTC for days and displayed times.
   show     One session as text, as one JSON document (--json) or as one event
            per line (--ndjson). --meta includes bookkeeping records.
            --utc prints the text header and event times in UTC.
@@ -68,7 +71,7 @@ const BOOLEAN = new Set(['json', 'csv', 'ndjson', 'full', 'meta', 'utc', 'strict
  * it. Anything not listed here is now an error.
  */
 const COMMANDS: Record<string, { flags: readonly string[]; positional: number }> = {
-  list: { flags: ['agent', 'limit', 'subagents', 'no-peek', 'json'], positional: 0 },
+  list: { flags: ['agent', 'since', 'until', 'utc', 'limit', 'subagents', 'no-peek', 'json'], positional: 0 },
   show: { flags: ['json', 'ndjson', 'full', 'meta', 'utc'], positional: 1 },
   stats: { flags: ['agent', 'since', 'until', 'utc', 'json', 'csv', 'no-cache', 'workers'], positional: 0 },
   doctor: { flags: ['agent', 'file', 'json', 'strict', 'redact'], positional: 0 },
@@ -218,11 +221,24 @@ const oneLine = (s: string, max: number): string => {
   return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
 };
 
+function dateRange(a: Args) {
+  const since = flag(a, 'since');
+  const until = flag(a, 'until');
+  for (const [name, v] of [['since', since], ['until', until]] as const) if (v !== undefined && !isDay(v)) fail(`--${name} needs a real date as YYYY-MM-DD, got "${v}"`);
+  return { since, until };
+}
+
 async function cmdList(a: Args): Promise<void> {
+  const { since, until } = dateRange(a);
+  const utc = has(a, 'utc');
   const refs: SessionRef[] = [];
   const includeSub = has(a, 'subagents');
   let hidden = 0;
   for await (const r of findSessions(findOptions(a))) {
+    if (since || until) {
+      const day = dayOf(r.modifiedAt, utc);
+      if ((since && day < since) || (until && day > until)) continue;
+    }
     if (r.parentSessionId && !includeSub) hidden++;
     else refs.push(r);
   }
@@ -245,7 +261,7 @@ async function cmdList(a: Args): Promise<void> {
   }
   const lines = [['Modified', 'Agent', 'Id', 'Size', ...(peek ? ['Folder', 'Title'] : [])]];
   for (const r of rows) {
-    lines.push([formatTime(r.ref.modifiedAt), r.ref.agent, field(r.ref.id), size(r.ref), ...(peek ? [field(r.cwd ?? ''), oneLine(r.title ?? '', 50)] : [])]);
+    lines.push([formatTime(r.ref.modifiedAt, utc), r.ref.agent, field(r.ref.id), size(r.ref), ...(peek ? [field(r.cwd ?? ''), oneLine(r.title ?? '', 50)] : [])]);
   }
   out(table(lines, new Set([3])));
   const more = refs.length - shown.length;
@@ -392,9 +408,7 @@ async function cmdStats(a: Args): Promise<void> {
   const csv = has(a, 'csv');
   if (csv && has(a, 'json')) fail('--csv and --json cannot be used together');
   const opts: CollectUsageOptions = { ...findOptions(a), utc: has(a, 'utc'), cache: !has(a, 'no-cache') };
-  const since = flag(a, 'since');
-  const until = flag(a, 'until');
-  for (const [name, v] of [['since', since], ['until', until]] as const) if (v !== undefined && !isDay(v)) fail(`--${name} needs a real date as YYYY-MM-DD, got "${v}"`);
+  const { since, until } = dateRange(a);
   if (since) opts.since = since;
   if (until) opts.until = until;
   const workers = flag(a, 'workers');
