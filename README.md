@@ -1,17 +1,27 @@
 # agent-session-trail
 
+[![npm](https://img.shields.io/npm/v/agent-session-trail)](https://www.npmjs.com/package/agent-session-trail)
+[![test](https://github.com/yashgupta-11/agent-session-trail/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/yashgupta-11/agent-session-trail/actions/workflows/test.yml)
+[![license](https://img.shields.io/npm/l/agent-session-trail)](LICENSE)
+[![node](https://img.shields.io/node/v/agent-session-trail)](package.json)
+
 agent-session-trail is a TypeScript library that reads the session histories coding agents leave on disk and returns them in one versioned schema: sessions, messages, reasoning, tool calls and results, token usage, compactions and errors. It has no runtime dependencies.
 
-Tools that track cost, build memory or audit agent work each parse these files themselves today, and each parser breaks when an agent changes its format. This library is meant to be the shared parser: one place where a format change is fixed, and a `doctor` command that reports the change the day it ships.
+Cost trackers, session viewers, memory tools and audit tools each parse these files themselves today, and each parser breaks when an agent changes its format. This library is meant to be the shared parser: one place where a format change is fixed, and a `doctor` command that reports the change the day it ships. [docs/adopting.md](docs/adopting.md) maps what a hand-written parser does (per-call tokens with the cache split, counting copied calls once, subagents, cost) to library calls.
 
-Status: version 0.1.2. The API may change before 1.0 (see [Stability](#stability)).
+Status: version 0.1.3. The API may change before 1.0 (see [Stability](#stability)).
 
-What the package provides:
+## At a glance
 
-- Seventeen agents behind one schema.
-- A `doctor` command that reports, per agent and agent version, every record type and field the adapters do not know, with `--strict` for CI and `--redact` for pasting a report into a public issue (`--redact` replaces every path with the agent name and a short hash).
-- Token usage mapped to one rule for every agent, including agents that changed their own rule over time (the adapters apply the rule in force when each record was written).
-- Model calls copied into resumed and forked sessions are counted once.
+- Agents: seventeen (table under [Agents](#agents)). Claude Code (2.1.285 to 2.1.337) and Codex CLI (0.128.0 to 0.158.0-alpha) have been read against real files. The other fifteen follow each agent's published source at pinned commits and are tested on hand-made files.
+- Schema: `SessionRef` from discovery, a stream of `SessionEvent`s per session (eleven kinds), and a `Session` summary. `SCHEMA_VERSION` is 1; new event kinds and optional fields keep it (see [Schema](#schema)).
+- Token usage: one rule for every agent. `input` excludes cache reads and writes, `output` includes reasoning, cache writes carry their one-hour subset. Each call carries a `dedupeKey`, so calls copied into resumed and forked sessions count once.
+- No runtime dependencies. ESM with bundled types; CommonJS can `require()` it.
+- Read-only: agent files and databases are never written, and nothing goes over the network. The only file the library writes is its usage cache, and only when asked (`cache: true`).
+- Never throws on file content: invalid JSON, I/O and database errors and unknown records become `unknown` events with the raw data.
+- Drift detection: `doctor` lists, per agent and agent version, every record type and field the readers do not know. `--strict` exits 1 for CI.
+- Node 22.13 or later. Tested on Linux, macOS and Windows with Node 22, 24 and 26.
+- Package size (0.1.3): 813 kB packed, 3.5 MB unpacked, of which about 1.1 MB is compiled JavaScript. The rest is type declarations, source maps and the TypeScript sources they point to.
 
 ## Install
 
@@ -21,6 +31,35 @@ npx agent-session-trail doctor
 ```
 
 Installing the package provides the `agent-session-trail` command. `npx agent-session-trail doctor` runs it without installing. It ships as an ESM package. CommonJS projects can load it with `require()` on supported Node versions. TypeScript types are included, and consumers do not need `@types/node`.
+
+## Usage
+
+```js
+import { findSessions, readEvents, collectUsage } from 'agent-session-trail';
+
+// Every model call of every Claude Code and Codex session, with the cache split.
+for await (const ref of findSessions({ agents: ['claude-code', 'codex'] })) {
+  for await (const e of readEvents(ref)) {
+    if (e.kind === 'usage') console.log(ref.agent, ref.id, e.model, e.usage.input, e.usage.cacheRead, e.usage.cacheWrite, e.usage.output);
+  }
+}
+
+// Tokens and cost per day, agent and model, each copied call counted once.
+const { rows } = await collectUsage({ since: '2025-01-01' });
+for (const r of rows) console.log(r.date, r.agent, r.model, r.calls, r.unpricedCalls === r.calls ? 'unpriced' : r.cost.toFixed(2));
+```
+
+`readEvents(ref)` streams the events of one session; `readSession(ref)` folds them into a `Session` summary. For JSONL agents memory is bounded by the largest record. For agents that store whole JSON documents, and for event logs that must be replayed (Gemini CLI), memory is bounded by the largest session file.
+
+More: [docs/adopting.md](docs/adopting.md) (one example per common parser job) and [examples/](examples/) (runnable scripts for daily cost, session Markdown and tool counts; run `npm install` in the checkout first).
+
+## Projects using agent-session-trail
+
+- [keyless-agent](https://github.com/yashgupta-11/keyless-agent): a local gateway that lets coding agents use API keys without holding them, and a cleaner for secrets left in agent files.
+- [skill-xray](https://github.com/yashgupta-11/skill-xray): a scanner for malicious agent skills, MCP servers and plugins before install.
+<!-- LEAD: two new packages built on agent-session-trail on 2026-12-14 go here, one line each: [name](repo URL): what it is. -->
+
+To add a project, open a pull request that adds one line here.
 
 ## Agents
 
@@ -77,28 +116,6 @@ Platform status uses three labels: Tested (run in CI on every commit), Experimen
 | macOS | Tested |
 | Linux | Tested |
 | Windows | Tested |
-
-## Example
-
-```ts
-import { findSessions, readSession, collectUsage } from 'agent-session-trail';
-
-for await (const ref of findSessions({ agents: ['claude-code', 'codex'] })) {
-  const { session } = await readSession(ref);
-  console.log(session.agent, session.id, session.cwd, session.models, session.usage);
-}
-
-const { rows } = await collectUsage({ since: '2026-11-01' });
-for (const r of rows) {
-  // A row whose calls all lack a price has no cost to show: 0.00 would read as free.
-  const cost = r.unpricedCalls === r.calls ? 'unpriced' : r.cost.toFixed(2);
-  console.log(r.date, r.agent, r.model, r.calls, cost);
-}
-```
-
-`readEvents(ref)` streams the events of one session instead of folding them. For JSONL agents memory is bounded by the largest record. For agents that store whole JSON documents, and for event logs that must be replayed (Gemini CLI), memory is bounded by the largest session file.
-
-**Examples:** See [the runnable source examples](examples/) for daily cost, session Markdown, and tool counts. Run `npm install` in the checkout first.
 
 ## Schema
 

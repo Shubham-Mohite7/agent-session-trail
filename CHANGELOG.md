@@ -9,6 +9,10 @@ All notable changes to this package are listed here, newest first. Versions foll
 - `show --utc` prints the session's time range and the event times in UTC. Contributed by MentalOfCrow (#57, issue #43).
 - `list --since YYYY-MM-DD --until YYYY-MM-DD` keeps the sessions whose modification day falls in the window, both ends included, before `--limit` applies. Days and the displayed times are local, or UTC with `--utc`. An invalid date exits 2 with the same message as `stats`. Contributed by Tejaa11 (#59, issue #33).
 
+### Documentation
+
+- `docs/adopting.md`: how to replace a hand-written session parser, mapping common jobs (per-call tokens with the cache split, counting copied calls once, cost, subagents, transcripts, drift checks, tests) to library calls. Every `js` block in it and in the README runs in the test suite. The README opens with what a dependent needs to know (agents and how each is verified, guarantees, Node support, package size), and the npm description and keywords name the agents and formats read.
+
 ### Fixed
 
 - On Windows, opening a session file that another process holds for a moment (`EBUSY` or `EPERM`) is tried up to three times, 50 ms apart, before it counts as a read error. Only the open is retried, never a stream that has started. Contributed by ChinesePrince07 (#58, issue #40).
