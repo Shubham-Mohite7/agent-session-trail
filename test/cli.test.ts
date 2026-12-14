@@ -96,9 +96,21 @@ test('show --utc switches both the session range and event times to UTC', () => 
 test('stats prints per-day, per-model totals', () => {
   const r = run('stats', '--json', '--utc');
   assert.equal(r.code, 0, r.err);
-  const j = JSON.parse(r.out) as { duplicatesSkipped: number; rows: { model: string }[] };
+  const j = JSON.parse(r.out) as {
+    duplicatesSkipped: number;
+    total: { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; recordedCost: number; unpricedCalls: number };
+    byAgent: Record<string, { calls: number; input: number; output: number; cacheRead: number; cacheWrite: number; cost: number; recordedCost: number; unpricedCalls: number }>;
+    rows: { model: string }[];
+  };
   assert.equal(j.duplicatesSkipped, 1);
   assert.ok(j.rows.some((x) => x.model === 'gpt-5.5-codex'));
+  assert.deepEqual(Object.keys(j.byAgent).sort(), ['claude-code', 'codex']);
+  const fields = ['calls', 'input', 'output', 'cacheRead', 'cacheWrite', 'cost', 'recordedCost', 'unpricedCalls'] as const;
+  for (const field of fields) {
+    const summed = Object.values(j.byAgent).reduce((acc, a) => acc + a[field], 0);
+    if (field === 'cost' || field === 'recordedCost') assert.ok(Math.abs(summed - j.total[field]) < 1e-12, `${field}: ${summed} !== ${j.total[field]}`);
+    else assert.equal(summed, j.total[field], field);
+  }
   assert.match(run('stats', '--since', '2026-01-01').out, /Total/);
   assert.equal(run('stats', '--since', 'yesterday').code, 2);
 });

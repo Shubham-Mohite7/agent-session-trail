@@ -422,20 +422,26 @@ async function cmdStats(a: Args): Promise<void> {
   const report = await collectUsage(opts);
   if (process.stderr.isTTY) process.stderr.write('\r\x1b[K');
   const rows = report.rows;
-  const total = { calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, recordedCost: 0, unpricedCalls: 0 };
+  const emptyTotal = () => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, recordedCost: 0, unpricedCalls: 0 });
+  const total = emptyTotal();
+  const byAgentMap: Record<string, ReturnType<typeof emptyTotal>> = {};
   const unpriced = new Map<string, { model: string; calls: number; speed?: string }>();
   for (const r of rows) {
-    total.calls += r.calls;
-    total.input += r.usage.input;
-    total.output += r.usage.output;
-    total.cacheRead += r.usage.cacheRead;
-    total.cacheWrite += r.usage.cacheWrite;
-    total.cost += r.cost;
-    total.recordedCost += r.recordedCost;
-    total.unpricedCalls += r.unpricedCalls;
+    const agentTotal = (byAgentMap[r.agent] ??= emptyTotal());
+    for (const bucket of [total, agentTotal]) {
+      bucket.calls += r.calls;
+      bucket.input += r.usage.input;
+      bucket.output += r.usage.output;
+      bucket.cacheRead += r.usage.cacheRead;
+      bucket.cacheWrite += r.usage.cacheWrite;
+      bucket.cost += r.cost;
+      bucket.recordedCost += r.recordedCost;
+      bucket.unpricedCalls += r.unpricedCalls;
+    }
     const key = `${r.agent} ${modelLabel(r)}`;
     if (r.unpricedCalls) unpriced.set(key, { model: r.model, calls: (unpriced.get(key)?.calls ?? 0) + r.unpricedCalls, ...(r.speed !== undefined ? { speed: r.speed } : {}) });
   }
+  const byAgent = Object.fromEntries(Object.entries(byAgentMap).sort(([x], [y]) => x.localeCompare(y)));
   if (has(a, 'json')) {
     out(JSON.stringify({
       duplicatesSkipped: report.duplicates,
@@ -448,6 +454,7 @@ async function cmdStats(a: Args): Promise<void> {
       undatedCallsOutsideWindow: report.undatedOutsideWindow,
       prices: report.prices,
       total,
+      byAgent,
       rows,
     }, null, 2));
     return;

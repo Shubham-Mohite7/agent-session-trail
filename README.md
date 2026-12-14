@@ -216,6 +216,8 @@ agent-session-trail doctor [--agent <a[,a...]>] [--file <path>]... [--json] [--s
 `show` takes a session id, a file, a folder, or `<database>#<sessionId>` for agents that keep many sessions in one database.
 Text output uses local time by default. Use `show <id|path> --utc` to display the session range and event times in UTC. JSON and NDJSON output stay unchanged.
 
+`stats --json` includes `total` (overall totals), `byAgent` (per-agent totals keyed by agent id with the same fields as `total`), and `rows`.
+
 Stats CSV contains one header and one row per date, agent, model and speed. Unpriced rows have an empty cost. Diagnostics go to standard error. A text cell starting with `=`, `+`, `-` or `@` gets a leading apostrophe, so a spreadsheet shows it as text. When opening the CSV in a spreadsheet, import text columns as text to preserve model names.
 
 ## Safety
